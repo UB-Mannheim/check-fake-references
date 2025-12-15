@@ -1,1 +1,2 @@
-bibfiles/
+bibfiles/*
+!bibfiles/examples.bib

@@ -5,58 +5,22 @@ from pyalex import Works, config as pyalexconfig
 from bibtexparser.middlewares.fieldkeys import NormalizeFieldKeys
 
 
-# pyalax settings
-# documentation: # https://github.com/J535D165/pyalex
+####################################
+# Input: adapt the file name here: #
+####################################
+file_name = "bibfiles\examples.bib"
+
+
+# pyalax settings, see documentation: https://github.com/J535D165/pyalex
 pyalexconfig.email = "mail@example.com"
 
-class colors: # You may need to change color settings
+
+class colors:
     RED = '\033[31m'
     ENDC = '\033[m'
     GREEN = '\033[32m'
     YELLOW = '\033[33m'
     BLUE = '\033[34m'
-
-####################################
-# Input: adapt the file name here: #
-####################################
-file_name = "bibfiles/references.bib"
-
-
-def search_gb(authors, title, year):
-    # search in Google Books API
-    search_query = year + " inauthor:" + authors + " intitle:" + title
-    param = {"q": search_query}
-    queryString = requests.compat.urlencode(param)
-    #print("................queryString", queryString)
-    gb_base_url = "https://www.googleapis.com/books/v1/volumes?"
-    url = gb_base_url + queryString
-    response = requests.get(url)
-    if response.status_code != 200:
-        print("ERROR requesting Google Books API", url)
-        return
-        
-    data = response.json()
-    #print(data)
-    totalItems = data["totalItems"]
-    print("Google Books: Found", totalItems, "matches for the combination title, year, authors -", url)
-    if totalItems > 0:
-        items = data["items"]
-        # check title
-        items_matching_title = [item for item in items if normalize(item["volumeInfo"]["title"]).lower() == normalize(title).lower()]
-        if len(items_matching_title) > 0:
-            print(colors.GREEN + "     ✓" + colors.ENDC, len(items_matching_title), "match title exactly")
-            items = items_matching_title
-        else:
-            print(colors.RED + "     ×" + colors.ENDC, "None of them match the title exactly", [item["volumeInfo"]["title"] for item in items])
-        # check year
-        items_matching_year = [item for item in items if ("publishedDate" in item["volumeInfo"] and abs(int(item["volumeInfo"]["publishedDate"][:4]) - int(year)) <= 1)]
-        if len(items_matching_year) > 0:
-            print(colors.GREEN + "     ✓" + colors.ENDC, len(items_matching_year), "match year +-1")
-            items = items_matching_year
-        else:
-            print(colors.RED + "     ×" + colors.ENDC, "None of them match the year +-1", [item["volumeInfo"]["publishedDate"] for item in items])
-        # check authors
-        print(colors.YELLOW + "     ?" + colors.ENDC, "Authors to check manually", authors, "VS.", [item["volumeInfo"]["authors"] for item in items])
 
 
 def normalize(text):
@@ -67,6 +31,42 @@ def normalize(text):
     #fix spacing problems, e.g. trailing spaces or double spaces
     text = " ".join(text.split())
     return text
+
+
+# search in Google Books API
+def search_gb(authors, title, year):
+    search_query = year + " inauthor:" + authors + " intitle:" + title
+    param = {"q": search_query}
+    queryString = requests.compat.urlencode(param)
+    gb_base_url = "https://www.googleapis.com/books/v1/volumes?"
+    url = gb_base_url + queryString
+    response = requests.get(url)
+    if response.status_code != 200:
+        print("ERROR requesting Google Books API", url)
+        return
+        
+    data = response.json()
+    totalItems = data["totalItems"]
+    print("Google Books: Found", totalItems, "matches for the combination title, year, authors -", url)
+
+    if totalItems > 0:
+        items = data["items"]
+        # check title
+        items_matching_title = [item for item in items if ("title" in item["volumeInfo"] and normalize(item["volumeInfo"]["title"]).lower() == normalize(title).lower())]
+        if len(items_matching_title) > 0:
+            print(colors.GREEN + "     ✓" + colors.ENDC, len(items_matching_title), "match title exactly")
+            items = items_matching_title
+        else:
+            print(colors.RED + "     ×" + colors.ENDC, "None of them match the title exactly", [item["volumeInfo"]["title"] for item in items if "title" in item["volumeInfo"]])
+        # check year
+        items_matching_year = [item for item in items if ("publishedDate" in item["volumeInfo"] and abs(int(item["volumeInfo"]["publishedDate"][:4]) - int(year)) <= 1)]
+        if len(items_matching_year) > 0:
+            print(colors.GREEN + "     ✓" + colors.ENDC, len(items_matching_year), "match year +-1")
+            items = items_matching_year
+        else:
+            print(colors.RED + "     ×" + colors.ENDC, "None of them match the year +-1", [item["volumeInfo"]["publishedDate"] for item in items])
+        # check authors
+        print(colors.YELLOW + "     ?" + colors.ENDC, "Authors to check manually", authors, "VS.", [item["volumeInfo"]["authors"] for item in items])
 
 
 def search_openalex(title):
@@ -80,27 +80,41 @@ def search_openalex(title):
     for result in works.get(per_page = 200):
         if normalize(result["title"]).lower() == normalize(title).lower():
             exact_title_matches.append(result)
-            #print(result["title"])
 
     print("OpenAlex: Found " + str(len(exact_title_matches)) + " exact title matches (overall " + str(total) + " search results) " + works.url)
     return exact_title_matches
-    
+
+
+def check_type(openalex_type, openalex_source_types, bibtex_type):
+    match bibtex_type:
+        case "book":
+            return openalex_type == "book"
+        case "inproceedings":
+            if "conference" in openalex_source_types:
+                return True
+        case "inbook" | "incollection":
+            return openalex_type == "book-chapter"
+        case "article":
+            return "journal" in openalex_source_types
+        case "misc":
+            freq_preprint = [1 for t in openalex_source_types if t == "preprint"]
+            if openalex_type in ["preprint", "dataset"] or len(freq_preprint) == len(openalex_source_types):
+                return True
+    return False
+
 
 def search_zdb(journal_name):
     if "arXiv preprint" in journal_name:
         print("arXiv preprint is not a journal article")
         return
-    # https://zeitschriftendatenbank.de/api/tit.jsonld?q=tit%3Djournal%20of%20graph%20theory
     journal_name = journal_name.replace("/", "").replace("(", "").replace(")", "")
     param = {"q": "tit=" + journal_name}
     queryString = requests.compat.urlencode(param)
     url = 'https://zeitschriftendatenbank.de/api/tit.jsonld?' + queryString
-    #print(url)
     response = requests.get(url)
     if response.status_code != 200:
         print("ERROR requesting ZDB", url)
         return
-        
     data = response.json()
 
     if "statusCode" in data and data["statusCode"] != 200:
@@ -125,9 +139,7 @@ def search_zdb(journal_name):
     else:
         zdb_status = colors.RED + "×" + colors.ENDC
     print("ZDB:", zdb_status, "Found", str(len(exact_matches)), "exact matches (overall", str(len(data["member"])), "search results) for the journal name", journal_name)
-    #print("     journal name: " + journal_name)
-    #print("     exact machtes: " + ", ".join(exact_matches))
-    #print("     overall machtes: " + ", ".join([record["title"] for record in data["member"]]))
+
 
 def doi_lookup(doi):
     response = requests.get('https://doi.org/' + doi, headers={"Accept": "application/x-bibtex"})
@@ -137,39 +149,21 @@ def doi_lookup(doi):
     return response.content
 
 
-def check_type(openalex_type, openalex_source_types, bibtex_type):
-    #print("~~~~~~~~~~~~~~~~~~~", openalex_type, openalex_source_types, bibtex_type)
-    match bibtex_type:
-        case "book":
-            return openalex_type == "book"
-        case "inproceedings":
-            if "conference" in openalex_source_types:
-                return True
-        case "inbook" | "incollection":
-            return openalex_type == "book-chapter"
-        case "article":
-            #return openalex_type == "article" or openalex_type == "review"
-            return "journal" in openalex_source_types
-        case "misc":
-            freq_preprint = [1 for t in openalex_source_types if t == "preprint"]
-            if openalex_type in ["preprint", "dataset"] or len(freq_preprint) == len(openalex_source_types):
-                return True
-    #print("     -----type mismatch, really? ", openalex_type, bibtex_type)
-    return False
-
-
 layers = [
-    bibtexparser.middlewares.ResolveStringReferencesMiddleware(),
-    bibtexparser.middlewares.RemoveEnclosingMiddleware(),
+    #bibtexparser.middlewares.ResolveStringReferencesMiddleware(),
+    #bibtexparser.middlewares.RemoveEnclosingMiddleware(),
+    bibtexparser.middlewares.LatexDecodingMiddleware(),
     bibtexparser.middlewares.SeparateCoAuthors()
 ]
 library = bibtexparser.parse_file(file_name, append_middleware=layers)
 library = NormalizeFieldKeys().transform(library)
 for entry in library.entries:
     print("\n" + entry.key + " [" + entry.entry_type + "]" + "\n==============================")
-    # cleaning LaTeX strings
-    #if "title" in entry:
-    #    entry["title"] = entry["title"].replace("{", "").replace("}", "")
+    if not "year" in entry:
+        if "date" in entry:
+            entry["year"] = entry["date"][:4]
+        else:
+            print("year is missing")
     # DOI lookup
     if "doi" in entry:
         print("DOI found:", "https://doi.org/" + entry["doi"])
@@ -282,11 +276,12 @@ for entry in library.entries:
             authors = ", ".join(entry["author"])
             gb_results = search_gb(authors, entry["title"], entry["year"])
 
-    # manually search title, year, author in Google Scholar
-    gs_base_url = "https://scholar.google.com/scholar?"
-    search_query = ". ".join([", ".join(entry["author"]), entry["title"], str(entry["year"])])
-    param = {"q": search_query}
-    queryString = requests.compat.urlencode(param)
-    print("GoogleScholar search manually:", gs_base_url + queryString)
+    # url to manually search title + year + author in Google Scholar
+    if "author" in entry and "title" in entry and "year" in entry:
+        gs_base_url = "https://scholar.google.com/scholar?"
+        search_query = ". ".join([", ".join(entry["author"]), entry["title"], str(entry["year"])])
+        param = {"q": search_query}
+        queryString = requests.compat.urlencode(param)
+        print("GoogleScholar search manually:", gs_base_url + queryString)
 
     #break
