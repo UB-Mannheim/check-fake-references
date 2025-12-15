@@ -1,7 +1,6 @@
 import bibtexparser
 import requests
 
-from scholarly import scholarly, ProxyGenerator
 from pyalex import Works, config as pyalexconfig
 from bibtexparser.middlewares.fieldkeys import NormalizeFieldKeys
 
@@ -10,13 +9,6 @@ from bibtexparser.middlewares.fieldkeys import NormalizeFieldKeys
 # documentation: # https://github.com/J535D165/pyalex
 pyalexconfig.email = "mail@example.com"
 
-# Use proxies for GoogleScholar requests
-# (needs httpx < 28, see https://github.com/scholarly-python-package/scholarly/issues/561)
-# HOWEVER currently every proxied request is so far blocked by Google Scholar; thus maybe try without...
-# pg = ProxyGenerator()
-# pg.FreeProxies()
-# scholarly.use_proxy(pg)
-
 class colors: # You may need to change color settings
     RED = '\033[31m'
     ENDC = '\033[m'
@@ -24,39 +16,10 @@ class colors: # You may need to change color settings
     YELLOW = '\033[33m'
     BLUE = '\033[34m'
 
-file_name = "references.bib"
-
-def search_gs(search_query):
-    '''
-    Parameters:
-        search_query : str
-            Query string which is searched in Google Scholar
-    Returns:
-        collected_result : list of collected results up to the maximum
-    '''
-    # It is enough for us to distinguish cases with 0, 1 or multiple results.
-    MAX_RESULTS = 2
-    try:
-        search_results = scholarly.search_pubs(search_query)
-    except:
-        print("Cannot fetch from Google Scholar")
-        return None
-    count = 0
-    collected_results = []
-    for result in search_results:
-        count += 1
-        collected_results.append(result)
-        if count >= MAX_RESULTS:
-            break
-    #print(count)
-    if count == 0:
-        print("Google Scholar: Found 0 result.")
-    else:
-        if count == 1:
-            print("Google Scholar: Found exactly 1 one result.")
-        else:
-            print("Google Scholar: Found multiple results.")
-    return collected_results
+####################################
+# Input: adapt the file name here: #
+####################################
+file_name = "bibfiles/references.bib"
 
 
 def search_gb(authors, title, year):
@@ -319,33 +282,11 @@ for entry in library.entries:
             authors = ", ".join(entry["author"])
             gb_results = search_gb(authors, entry["title"], entry["year"])
 
-    # search title, year, author in Google Scholar
-    skip = True
-    if not skip and "title" in entry and "year" in entry and "author" in entry:
-        search_query = ". ".join([", ".join(entry["author"]), entry["title"], str(entry["year"])])
-        gs_results = search_gs(search_query)
-        print(len(gs_results))
-        if len(gs_results) > 0:
-            #gs_result_first = gs_results[0]
-            titles = [normalize(result["bib"]["title"]).lower() for result in gs_results]
-            if normalize(entry["title"]).lower() in titles:
-                print("  ✓", "title match.", entry["title"], "vs.", titles)
-            else:
-                print("  ×", "title does not match.", entry["title"], "vs.", titles)
-            year_diffs = [abs(int(entry["year"]) - int(result["bib"]["pub_year"])) for result in gs_results if result["bib"]["pub_year"] != "NA"]
-            if min(year_diffs) <= 1:
-                print("  ✓", "year matches +-1.", entry["year"], "vs.", [result["bib"]["pub_year"] for result in gs_results])
-            else:
-                print("  ×", "years are different.", entry["year"], "vs.", [result["bib"]["pub_year"] for result in gs_results])
-            #print(gs_results)
-            #print(gs_results[0]['bib'])
-            #gs_title = gs_result['bib']['title']
-            #gs_year = gs_result['bib']['pub_year']
-            #gs_authors = gs_result['bib']['author']
-            #gs_puburl = gs_result['pub_url']
-            #gs_url = 'https://scholar.google.com' + gs_result['citedby_url'].replace('?cites=', '?cluster=')
-            #print(", ".join(gs_authors), gs_title, gs_year)
-            #print(gs_puburl, gs_url)
-    print("\n")
+    # manually search title, year, author in Google Scholar
+    gs_base_url = "https://scholar.google.com/scholar?"
+    search_query = ". ".join([", ".join(entry["author"]), entry["title"], str(entry["year"])])
+    param = {"q": search_query}
+    queryString = requests.compat.urlencode(param)
+    print("GoogleScholar search manually:", gs_base_url + queryString)
+
     #break
-    
