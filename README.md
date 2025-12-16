@@ -7,6 +7,7 @@ doing this manually.
 ## Usage
 
 1. Install the necessary python packages, see `requirements.txt`
+(make sure that you install a bibtexparser v2)
 2. Open `check.py` in your code editor
 3. Adapt the `file_name` variable there to point to your bibtex file with the references
 4. Run it
