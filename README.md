@@ -19,3 +19,8 @@ If you have your references in plain-text instead, then we suggest you to use th
 excellent [anystyle](https://anystyle.io/) tool to quickly create a BibTeX file from it.
 Please make sure first that no newlines are within the same references, e.g. as you
 copied the text from a PDF file.
+
+## License
+
+This is open source software and can be used free under the MIT License.
+See [LICENSE](LICENSE) for details.
