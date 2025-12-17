@@ -33,9 +33,18 @@ def normalize(text):
     return text
 
 
+def doi_lookup(doi):
+    response = requests.get('https://doi.org/' + doi, headers={"Accept": "application/x-bibtex"})
+    if response.status_code != 200:
+        print("ERROR looking up DOI")
+        return
+    return response.content
+
+
 # search in Google Books API
 def search_gb(authors, title, year):
-    search_query = year + " inauthor:" + authors + " intitle:" + title
+    authors_string = ", ".join(authors)
+    search_query = year + " inauthor:" + authors_string + " intitle:" + title
     param = {"q": search_query}
     queryString = requests.compat.urlencode(param)
     gb_base_url = "https://www.googleapis.com/books/v1/volumes?"
@@ -66,10 +75,10 @@ def search_gb(authors, title, year):
         else:
             print(colors.RED + "     ×" + colors.ENDC, "None of them match the year +-1", [item["volumeInfo"]["publishedDate"] for item in items])
         # check authors
-        print(colors.YELLOW + "     ?" + colors.ENDC, "Authors to check manually", authors, "VS.", [item["volumeInfo"]["authors"] for item in items])
+        compare_authors(authors, items[0]["volumeInfo"]["authors"])
 
 
-def search_openalex(title):
+def search_openalex(title, publication_type, entry_year, entry_authors):
     # some interpunction can be important, e.g. if 2.0 is part of the title
     # but we need to replace "," as this gives an error otherwise
     title = title.replace(",", "").replace("{", "").replace("}", "")
@@ -82,25 +91,36 @@ def search_openalex(title):
             exact_title_matches.append(result)
 
     print("OpenAlex: Found " + str(len(exact_title_matches)) + " exact title matches (overall " + str(total) + " search results) " + works.url)
-    return exact_title_matches
-
-
-def check_type(openalex_type, openalex_source_types, bibtex_type):
-    match bibtex_type:
-        case "book":
-            return openalex_type == "book"
-        case "inproceedings":
-            if "conference" in openalex_source_types:
-                return True
-        case "inbook" | "incollection":
-            return openalex_type == "book-chapter"
-        case "article":
-            return "journal" in openalex_source_types
-        case "misc":
-            freq_preprint = [1 for t in openalex_source_types if t == "preprint"]
-            if openalex_type in ["preprint", "dataset"] or len(freq_preprint) == len(openalex_source_types):
-                return True
-    return False
+    results_openalex = exact_title_matches
+    if len(results_openalex) > 0:
+        # save source_types directly in seperated field for each result
+        for result in results_openalex:
+            result["source_types"] = []
+            for location in result["locations"]:
+                if location["source"]:
+                    result["source_types"].append(location["source"]["type"])
+        # check type
+        results_openalex_sametype = [result for result in results_openalex if check_type(result["type"], result["source_types"], publication_type)]
+        if len(results_openalex_sametype) > 0:
+            print(colors.GREEN + "     ✓" + colors.ENDC, len(results_openalex_sametype), "match also the type")
+            results_openalex = results_openalex_sametype
+        else:
+            print(colors.RED + "     ×" + colors.ENDC, "None of them match also the type", [result["type"] for result in results_openalex])
+        # check year
+        if entry_year:
+            results_openalex_sameyear = [result for result in results_openalex if abs(int(entry_year.value) - int(result["publication_year"])) <= 1]
+            openalex_years = [result_openalex["publication_year"] for result_openalex in results_openalex]
+            if len(results_openalex_sameyear) > 0:
+                print(colors.GREEN + "     ✓" + colors.ENDC, len(results_openalex_sameyear), "matches the same year +-1.", entry_year.value, "vs.", openalex_years)
+                results_openalex = results_openalex_sameyear
+            else:
+                print(colors.RED + "     ×" + colors.ENDC, "years are different.", entry_year.value, "vs.", openalex_years)
+        # check authors
+        openalex_authors = [author["raw_author_name"] for author in results_openalex[0]["authorships"]]
+        if entry_authors:
+            bibtex_authors = entry_authors.value
+            compare_authors(bibtex_authors, openalex_authors)
+        print("       ", results_openalex[0]["id"])
 
 
 def search_zdb(journal_name):
@@ -141,17 +161,81 @@ def search_zdb(journal_name):
     print("ZDB:", zdb_status, "Found", str(len(exact_matches)), "exact matches (overall", str(len(data["member"])), "search results) for the journal name", journal_name)
 
 
-def doi_lookup(doi):
-    response = requests.get('https://doi.org/' + doi, headers={"Accept": "application/x-bibtex"})
-    if response.status_code != 200:
-        print("ERROR looking up DOI")
-        return
-    return response.content
+def check_type(openalex_type, openalex_source_types, bibtex_type):
+    match bibtex_type:
+        case "book":
+            return openalex_type == "book"
+        case "inproceedings":
+            if "conference" in openalex_source_types:
+                return True
+        case "inbook" | "incollection":
+            return openalex_type == "book-chapter"
+        case "article":
+            return "journal" in openalex_source_types
+        case "misc":
+            freq_preprint = [1 for t in openalex_source_types if t == "preprint"]
+            if openalex_type in ["preprint", "dataset"] or len(freq_preprint) == len(openalex_source_types):
+                return True
+    return False
 
 
+def compare_bibtex_values(key, original_value, value_to_compare):
+    original_value_saved = original_value
+    if key in ["title", "booktitle", "journal", "year", "volume", "issue", "pages"]:
+        if not value_to_compare:
+            print(colors.BLUE + "     ☠ " + colors.ENDC, key, "missing", field.value)
+        else:
+            # normalize values depending on which key we are looking at
+            if key in ["title", "booktitle", "journal", "publisher"]:
+                original_value = normalize(original_value).lower()
+                value_to_compare = normalize(value_to_compare).lower()
+            elif key in ["year", "volume", "issue"]:
+                try:
+                    original_value = int(original_value)
+                except:
+                    original_value = -1
+                try:
+                    value_to_compare = int(value_to_compare)
+                except:
+                    print(colors.BLUE + "     ☠ " + colors.ENDC, key, "not a number", value_to_compare)
+                    value_to_compare = -1
+            elif key == "pages":
+                original_value = original_value.replace("\\xe2\\x80\\x93", "-").replace("--", "-").replace("–", "-")
+                value_to_compare = value_to_compare.replace("\\xe2\\x80\\x93", "-").replace("--", "-").replace("–", "-")
+            # comparison
+            if original_value == value_to_compare:
+                print(colors.GREEN + "     ✓" + colors.ENDC, key, "matches:", original_value_saved)
+            else:
+                print(colors.RED + "     ×" + colors.ENDC, key, "differs:", original_value, "=/=", value_to_compare)
+
+
+def compare_authors(input_authors, comparison_authors):
+    # authors in inverse format lastname, firstname are reversed
+    for i, author in enumerate(comparison_authors):
+        if ", " in author:
+            reverse_author = " ".join(author.split(", ")[::-1])
+            comparison_authors[i] = reverse_author
+    for j, author in enumerate(input_authors):
+        if ", " in author:
+            reverse_author = " ".join(author.split(", ")[::-1])
+            input_authors[j] = reverse_author
+    # count number of authors from the input which also occur in the comparison
+    found_input_authors = 0
+    for author in input_authors:
+        if author in comparison_authors:
+            found_input_authors += 1
+    found_comparison_authors = 0
+    for author in comparison_authors:
+        if author in input_authors:
+            found_comparison_authors += 1
+    firstCheck = colors.GREEN + "✓" +colors.ENDC if found_input_authors == len(input_authors) else colors.RED + "×" + colors.ENDC
+    secondCheck = colors.GREEN + "✓" +colors.ENDC if found_comparison_authors == len(comparison_authors) else colors.RED + "×" + colors.ENDC
+    print("     " + firstCheck + secondCheck + " Found", found_input_authors, "of the", len(input_authors), "input authors resp.", found_comparison_authors, "of the", len(comparison_authors), "authors from the comparison.", input_authors, "vs.", comparison_authors)
+
+
+# besides the standard configuration of the bibtexparser (resolving strings + removing enclosing),
+# we want  also to following two middlewares and normalize the keys.
 layers = [
-    #bibtexparser.middlewares.ResolveStringReferencesMiddleware(),
-    #bibtexparser.middlewares.RemoveEnclosingMiddleware(),
     bibtexparser.middlewares.LatexDecodingMiddleware(),
     bibtexparser.middlewares.SeparateCoAuthors()
 ]
@@ -163,7 +247,7 @@ for entry in library.entries:
         if "date" in entry:
             entry["year"] = entry["date"][:4]
         else:
-            print("year is missing")
+            print(colors.BLUE + " ☠ " + colors.ENDC, "year is missing")
     # DOI lookup
     if "doi" in entry:
         print("DOI found:", "https://doi.org/" + entry["doi"])
@@ -175,85 +259,10 @@ for entry in library.entries:
                 key = field.key.replace("\\n", "")
                 key = key.strip()
                 value_to_compare = entry.get(key).value if entry.get(key) else None
-                if key in ["title", "booktitle", "journal", "year", "volume", "issue", "pages"]:
-                    if not value_to_compare:
-                        print(colors.BLUE + "     ☠ " + colors.ENDC, key, "missing", field.value)
-                    else:
-                        # normalize values depending on which key we are looking at
-                        if key in ["title", "booktitle", "journal", "publisher"]:
-                            original_value = normalize(field.value).lower()
-                            value_to_compare = normalize(value_to_compare).lower()
-                        elif key in ["year", "volume", "issue"]:
-                            try:
-                                original_value = int(field.value)
-                            except:
-                                original_value = -1
-                            try:
-                                value_to_compare = int(value_to_compare)
-                            except:
-                                print(colors.BLUE + "     ☠ " + colors.ENDC, key, "not a number", value_to_compare)
-                                value_to_compare = -1
-                        elif key == "pages":
-                            original_value = field.value.replace("\\xe2\\x80\\x93", "-").replace("--", "-").replace("–", "-")
-                            value_to_compare = value_to_compare.replace("\\xe2\\x80\\x93", "-").replace("--", "-").replace("–", "-")
-                        # comparison
-                        if original_value == value_to_compare:
-                            print(colors.GREEN + "     ✓" + colors.ENDC, key, "matches:", field.value)
-                        else:
-                            print(colors.RED + "     ×" + colors.ENDC, key, "differs:", field.value, "=/=", value_to_compare)
-                #else:
-                #   print("     " + key + ":", field.value, "=?=", value_to_compare)
+                compare_bibtex_values(key, field.value, value_to_compare)
     # search exact title in OpenAlex
     if "title" in entry:
-        results_openalex = search_openalex(entry["title"])
-        if len(results_openalex) > 0:
-            for result in results_openalex:
-                result["source_types"] = []
-                for location in result["locations"]:
-                    if location["source"]:
-                        result["source_types"].append(location["source"]["type"])
-            results_openalex_sametype = [result for result in results_openalex if check_type(result["type"], result["source_types"], entry.entry_type)]
-            if len(results_openalex_sametype) > 0:
-                print(colors.GREEN + "     ✓" + colors.ENDC, len(results_openalex_sametype), "match also the type")
-                results_openalex = results_openalex_sametype
-            else:
-                print(colors.RED + "     ×" + colors.ENDC, "None of them match also the type", [result["type"] for result in results_openalex])
-            entry_year = entry.get("year")
-            if entry_year:
-                results_openalex_sameyear = [result for result in results_openalex if abs(int(entry_year.value) - int(result["publication_year"])) <= 1]
-                openalex_years = [result_openalex["publication_year"] for result_openalex in results_openalex]
-                #year_diffs = [abs(int(entry_year.value) - int(result_openalex["publication_year"])) for result_openalex in results_openalex]
-                if len(results_openalex_sameyear) > 0:
-                    print(colors.GREEN + "     ✓" + colors.ENDC, len(results_openalex_sameyear), "matches the same year +-1.", entry_year.value, "vs.", openalex_years)
-                    results_openalex = results_openalex_sameyear
-                else:
-                    print(colors.RED + "     ×" + colors.ENDC, "years are different.", entry_year.value, "vs.", openalex_years)
-            entry_authors = entry.get("author")
-            if entry_authors:
-                openalex_authors = [author["raw_author_name"] for author in results_openalex[0]["authorships"]]
-                for i, openalex_author in enumerate(openalex_authors):
-                    if ", " in openalex_author:
-                        reverse_openalex_author = " ".join(openalex_author.split(", ")[::-1])
-                        openalex_authors[i] = reverse_openalex_author
-                bibtex_authors = []
-                for bibtex_author in entry_authors.value:
-                    if ", " in bibtex_author:
-                        reverse_bibtex_author = " ".join(bibtex_author.split(", ")[::-1])
-                        bibtex_authors.append(reverse_bibtex_author)
-                    else:
-                        bibtex_authors.append(bibtex_author)
-                found_bibtex_authors = 0
-                for bibtex_author in bibtex_authors:
-                    if bibtex_author in openalex_authors:
-                        found_bibtex_authors += 1
-                found_openalex_authors = 0
-                for openalex_author in openalex_authors:
-                    if openalex_author in bibtex_authors:
-                        found_openalex_authors += 1
-                firstCheck = colors.GREEN + "✓" +colors.ENDC if found_bibtex_authors == len(bibtex_authors) else colors.RED + "×" + colors.ENDC
-                secondCheck = colors.GREEN + "✓" +colors.ENDC if found_openalex_authors == len(openalex_authors) else colors.RED + "×" + colors.ENDC
-                print("     " + firstCheck + secondCheck + " Found", found_bibtex_authors, "of the", len(bibtex_authors), "bibtex authors resp.", found_openalex_authors, "of the", len(openalex_authors), "openalex authors.", bibtex_authors, "vs.", openalex_authors)
-            print("       ", results_openalex[0]["id"])
+        results_openalex = search_openalex(entry["title"], entry.entry_type, entry.get("year"), entry.get("author"))
     else:
         print(colors.BLUE + "☠" + colors.ENDC + "  title is missing")
     # search journal in ZDB
@@ -273,8 +282,7 @@ for entry in library.entries:
     # search book in GoogleBooks
     if entry.entry_type == "book":
         if "title" in entry and "year" in entry and "author" in entry:
-            authors = ", ".join(entry["author"])
-            gb_results = search_gb(authors, entry["title"], entry["year"])
+            gb_results = search_gb(entry["author"], entry["title"], entry["year"])
 
     # url to manually search title + year + author in Google Scholar
     if "author" in entry and "title" in entry and "year" in entry:
