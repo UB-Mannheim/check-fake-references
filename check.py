@@ -230,11 +230,13 @@ def compare_authors(input_authors, comparison_authors):
             found_comparison_authors += 1
     firstCheck = colors.GREEN + "✓" +colors.ENDC if found_input_authors == len(input_authors) else colors.RED + "×" + colors.ENDC
     secondCheck = colors.GREEN + "✓" +colors.ENDC if found_comparison_authors == len(comparison_authors) else colors.RED + "×" + colors.ENDC
-    print("     " + firstCheck + secondCheck + " Found", found_input_authors, "of the", len(input_authors), "input authors resp.", found_comparison_authors, "of the", len(comparison_authors), "authors from the comparison.", input_authors, "vs.", comparison_authors)
+    print("     " + firstCheck + secondCheck + " Found", found_input_authors, "of the", len(input_authors), "input authors resp.", found_comparison_authors, "of the", len(comparison_authors), "authors from the comparison.")
+    print("         ", input_authors)
+    print("         ", comparison_authors)
 
 
 # besides the standard configuration of the bibtexparser (resolving strings + removing enclosing),
-# we want  also to following two middlewares and normalize the keys.
+# we want also to following two middlewares and normalize the keys.
 layers = [
     bibtexparser.middlewares.LatexDecodingMiddleware(),
     bibtexparser.middlewares.SeparateCoAuthors()
