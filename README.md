@@ -4,6 +4,8 @@ This python script check references for being fake. There will be no definite an
 but a list of failed/passed checks, which should help the evaluation of anyone
 doing this manually.
 
+Run the demo online: [![Binder](https://mybinder.org/badge_logo.svg)](https://mybinder.org/v2/gh/UB-Mannheim/check-fake-references/HEAD?urlpath=%2Fdoc%2Ftree%2Fdemo.ipynb)
+
 ## Example output
 
 ```bash

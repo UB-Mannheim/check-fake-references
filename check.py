@@ -8,7 +8,7 @@ from bibtexparser.middlewares.fieldkeys import NormalizeFieldKeys
 ####################################
 # Input: adapt the file name here: #
 ####################################
-file_name = "bibfiles\examples.bib"
+file_name = "bibfiles/examples.bib"
 
 
 # pyalax settings, see documentation: https://github.com/J535D165/pyalex
